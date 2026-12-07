@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Baum drawing features — browser demo</title>
+<style>
+  :root { --fg:#1f2933; --mut:#64707d; --line:#d9dee4; --bg:#f6f7f9; --card:#fff; --acc:#2f6f4f; --warn:#9a5b00; --warnbg:#fff6e0; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin:0; font-family: -apple-system, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", Meiryo, sans-serif; color:var(--fg); background:var(--bg); line-height:1.6; }
+  main { max-width: 980px; margin: 0 auto; padding: 24px 16px 64px; }
+  header { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; }
+  h1 { font-size: 1.45rem; margin: 0 0 4px; }
+  .sub { color: var(--mut); margin: 0 0 16px; }
+  button { font: inherit; cursor: pointer; border:1px solid var(--line); background:var(--card); border-radius:6px; padding:6px 14px; }
+  button.primary { background: var(--acc); color:#fff; border-color: var(--acc); }
+  button:disabled { opacity:.5; cursor: default; }
+  .note { background: var(--warnbg); border-left: 4px solid #e0a800; padding: 10px 14px; border-radius: 4px; font-size: .92rem; margin: 0 0 16px; }
+  .note ul { margin: 4px 0 0; padding-left: 1.2em; }
+  #drop { border: 2px dashed #9aa5b1; border-radius: 10px; background: var(--card); padding: 34px 16px; text-align:center; transition: .15s; }
+  #drop.over { border-color: var(--acc); background:#eef6f1; }
+  #drop.disabled { opacity:.55; }
+  #drop p { margin: 0 0 10px; }
+  #status { margin: 14px 0; font-size: .95rem; color: var(--mut); min-height: 1.6em; }
+  #status.err { color:#b00020; }
+  progress { width: 100%; height: 8px; }
+  .toolbar { display:flex; gap:10px; align-items:center; margin: 8px 0 16px; flex-wrap: wrap; }
+  .card { background: var(--card); border:1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+  .card h2 { font-size: 1.05rem; margin: 0 0 10px; word-break: break-all; }
+  .imgs { display:grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .imgs figure { margin:0; }
+  .imgs img { width:100%; max-height: 340px; object-fit: contain; border:1px solid var(--line); background:#fff; border-radius:6px; }
+  .imgs figcaption { font-size:.82rem; color: var(--mut); text-align:center; }
+  .warn { color: var(--warn); background: var(--warnbg); padding: 6px 10px; border-radius: 4px; font-size: .9rem; margin: 10px 0 0; }
+  .tables { display:grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 12px; }
+  table { border-collapse: collapse; width:100%; font-size:.88rem; }
+  caption { text-align:left; font-weight:600; padding: 4px 0; }
+  td, th { border-bottom:1px solid var(--line); padding: 4px 6px; text-align:left; vertical-align: top; }
+  td.v { text-align:right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  td small { color: var(--mut); display:block; font-size:.78rem; }
+  code { font-size:.82em; color: var(--mut); }
+  footer { color: var(--mut); font-size:.85rem; margin-top: 32px; }
+  @media (max-width: 700px) { .imgs, .tables { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1 data-t="title"></h1>
+      <p class="sub" data-t="sub"></p>
+    </div>
+    <button id="lang" type="button">English</button>
+  </header>
+
+  <div class="note">
+    <strong data-t="noteHead"></strong>
+    <ul>
+      <li data-t="note1"></li>
+      <li data-t="note2"></li>
+      <li data-t="note3"></li>
+    </ul>
+  </div>
+
+  <div id="drop" class="disabled">
+    <p data-t="dropText"></p>
+    <button id="pick" type="button" class="primary" disabled data-t="pick"></button>
+    <button id="sample" type="button" disabled data-t="sample"></button>
+    <input id="file" type="file" accept="image/png,image/jpeg,image/tiff,.png,.jpg,.jpeg,.tif,.tiff" multiple hidden>
+  </div>
+
+  <div id="status"></div>
+  <progress id="prog" max="1" value="0" hidden></progress>
+
+  <div class="toolbar" id="toolbar" hidden>
+    <button id="csv" type="button" class="primary" data-t="csv"></button>
+    <button id="clear" type="button" data-t="clear"></button>
+    <span id="count" style="color:var(--mut)"></span>
+  </div>
+
+  <div id="results"></div>
+
+  <footer>
+    <p data-t="foot"></p>
+    <p><a href="https://github.com/jmaruta/baum-drawing-features">github.com/jmaruta/baum-drawing-features</a> · <a href="https://doi.org/10.5281/zenodo.24182819">doi:10.5281/zenodo.24182819</a></p>
+  </footer>
+</main>
+
+<script src="https://cdn.jsdelivr.net/pyodide/v0.27.7/full/pyodide.js"></script>
+<script>
+"use strict";
+const T = {
+  ja: {
+    title: "バウムテスト描画特徴量：ブラウザお試し版",
+    sub: "スキャンした樹木画から、線の質と形の構造に関する特徴量を自動で計測します。インストールは不要です。",
+    noteHead: "ご利用の前に",
+    note1: "画像はこのパソコンのブラウザ内だけで処理され、外部には送信されません。",
+    note2: "これは計測方法を手軽に試すための簡易版です。診断や心理状態の判定はできません。研究で使用する場合は、GitHubで公開している features.py を使ってください。",
+    note3: "スキャン画像（木の長辺が600ピクセル以上）を想定しています。スマートフォンの写真は影や傾きのため正しく計測できないことがあります。",
+    dropText: "ここに画像ファイル（PNG・JPG・TIFF）をドラッグ＆ドロップしてください。複数枚まとめて処理できます。",
+    pick: "ファイルを選ぶ", sample: "サンプル画像で試す",
+    csv: "結果をCSVでダウンロード", clear: "結果を消去",
+    loading1: "計測プログラムを準備しています（初回は30秒～1分ほどかかります）…",
+    loading2: "画像処理ライブラリを読み込んでいます…",
+    ready: "準備ができました。画像を選んでください。",
+    processing: (i, n, name) => `計測中 ${i} / ${n}：${name}`,
+    done: n => `${n} 枚の計測が終わりました。`,
+    loadFail: "計測プログラムを読み込めませんでした。インターネット接続を確認し、ページを再読み込みしてください。",
+    count: n => `${n} 枚`,
+    orig: "元の画像", bin: "計測に使われた線（二値化後）",
+    checkBin: "右の画像で、木の線が欠けていないか、印刷文字や紙の縁が混ざっていないかを必ず確認してください。",
+    lowRes: px => `木の長辺が ${px} ピクセルです。600ピクセル未満では、線のふるえ・太さなど線の質の特徴量は信頼できません。`,
+    empty: "線を検出できませんでした（白紙、または線が薄すぎます）。",
+    failed: "この画像は読み込めませんでした。",
+    gQuality: "線の質", gStruct: "形の構造", gMeta: "画像の情報",
+    foot: "Maruta J ほか「Rule-based image analysis of tree drawings in older adults」（投稿中）の付属ツールです。計測は公開している features.py をそのままブラウザ内で実行しています。",
+  },
+  en: {
+    title: "Baum drawing features — browser demo",
+    sub: "Measures line-quality and structural features from scanned tree drawings. No installation needed.",
+    noteHead: "Before you start",
+    note1: "Images are processed inside your browser on this computer and are never uploaded.",
+    note2: "This is a quick demo of the measurement method. It does not diagnose or assess psychological state. For research use, run features.py from the GitHub repository.",
+    note3: "Designed for scanned drawings (tree at least 600 px on its long side). Phone photos may fail because of shadows and perspective.",
+    dropText: "Drag and drop image files (PNG, JPG, TIFF) here. Several files can be processed at once.",
+    pick: "Choose files", sample: "Try sample drawings",
+    csv: "Download results as CSV", clear: "Clear results",
+    loading1: "Preparing the measurement program (30–60 s on first visit)…",
+    loading2: "Loading image-processing libraries…",
+    ready: "Ready. Choose images.",
+    processing: (i, n, name) => `Processing ${i} / ${n}: ${name}`,
+    done: n => `Finished ${n} drawing(s).`,
+    loadFail: "Could not load the measurement program. Check your internet connection and reload the page.",
+    count: n => `${n} drawing(s)`,
+    orig: "Original", bin: "Lines used for measurement (binarised)",
+    checkBin: "Always check the right-hand image: no missing lines, no printed text or paper edges mixed in.",
+    lowRes: px => `The tree spans ${px} px. Below 600 px, line-quality features (jaggedness, stroke width) are not reliable.`,
+    empty: "No lines detected (blank sheet or lines too faint).",
+    failed: "This image could not be read.",
+    gQuality: "Line quality", gStruct: "Structure", gMeta: "Image information",
+    foot: "Companion tool for Maruta J et al., “Rule-based image analysis of tree drawings in older adults” (submitted). The published features.py is run unchanged inside the browser.",
+  }
+};
+// [key, group, ja, en, ja hint, en hint]
+const FEATS = [
+  ["ink_dark","q","線の濃さ","Line darkness","筆圧の目安","pen-pressure proxy"],
+  ["ink_dark_cv","q","濃さのばらつき","Darkness variability","頑健性が低く参考値","not robust; for reference"],
+  ["stroke_w_rel","q","線の太さ","Stroke width","木の大きさ1000pxあたり","per 1000 px of tree size"],
+  ["stroke_w_cv","q","太さのばらつき","Stroke-width variability","",""],
+  ["fill_ratio","q","塗りつぶしの割合","Shading / filled area","",""],
+  ["jagged","q","線のふるえ","Line jaggedness","1に近いほど滑らか","closer to 1 = smoother"],
+  ["turn_hf","q","細かな曲がり","High-frequency turning","",""],
+  ["gaps_per_len","q","線の途切れ","Line gaps","",""],
+  ["short_seg_frac","q","短い線の割合","Short-segment fraction","",""],
+  ["frag_small","q","小さな断片の割合","Small fragments","",""],
+  ["n_strokes","q","線のかたまりの数","Number of components","",""],
+  ["ink_len","s","線の総量","Total line length","木の大きさに対する比","relative to tree size"],
+  ["ink_cover","s","線の密度","Ink coverage","",""],
+  ["endpoints_per_len","s","端点の密度","End-point density","",""],
+  ["junctions_per_len","s","分岐の密度","Junction density","枝分かれの多さ","branching"],
+  ["small_loops","s","小さな輪の数","Small loops","葉や実にあたる閉じた形","closed shapes such as leaves / fruit"],
+  ["crown_env_cov","s","樹冠輪郭の閉鎖度","Crown closure (envelope coverage)","1に近いほど輪郭で囲まれた樹冠","closer to 1 = outlined crown"],
+  ["crown_env_md","s","樹冠輪郭と線の距離","Crown envelope distance","",""],
+  ["crown_env_frac","s","樹冠の広がり","Crown envelope area","",""],
+  ["crown_hole_seal","s","樹冠の囲まれた面積","Crown enclosed area","",""],
+  ["trunk_crossings","s","幹の線の本数","Trunk line count","1＝一本線、2＝二本線の幹","1 = single line, 2 = double line"],
+  ["crown_trunk_ratio","s","樹冠幅と幹幅の比","Crown-to-trunk width ratio","",""],
+  ["ground_auto","s","地面の線の広がり","Ground-line extent","最下部の線の横方向の広がり","horizontal extent of the bottom band"],
+  ["lr_balance","s","左側の線の割合","Ink on the left side","0.5で左右均等","0.5 = balanced"],
+  ["lr_asym","s","左右の偏り","Left–right asymmetry","",""],
+  ["ink_top_half","s","上半分の線の割合","Ink in upper half","",""],
+  ["centroid_y","s","重心の高さ","Vertical centroid","0＝上端、1＝下端","0 = top, 1 = bottom"],
+  ["aspect_hw","s","縦横比","Height / width ratio","",""],
+  ["res_long","m","元画像の長辺（px）","Image long side (px)","",""],
+  ["res_tree","m","木の長辺（px）","Tree long side (px)","",""],
+  ["ink_level","m","線の濃さの基準値","Ink reference level","二値化に用いた値","used for binarisation"],
+];
+const COLS = ["ID", ...FEATS.map(f => f[0])];
+const SAMPLES = ["example_01.png", "example_02.png", "example_03.png"];
+
+let lang = (navigator.language || "ja").startsWith("ja") ? "ja" : "en";
+let statusKey = null, statusArgs = [];
+const rows = [];   // {id, feats|null, error, origUrl, binUrl}
+let py = null, runFn = null, busy = false;
+const $ = id => document.getElementById(id);
+
+function setStatus(key, args = [], isErr = false) {
+  statusKey = key; statusArgs = args;
+  const s = $("status"); s.className = isErr ? "err" : "";
+  const v = key ? T[lang][key] : "";
+  s.textContent = typeof v === "function" ? v(...args) : v;
+}
+function applyLang() {
+  document.documentElement.lang = lang;
+  document.title = T[lang].title;
+  document.querySelectorAll("[data-t]").forEach(e => e.textContent = T[lang][e.dataset.t]);
+  $("lang").textContent = lang === "ja" ? "English" : "日本語";
+  setStatus(statusKey, statusArgs, $("status").className === "err");
+  render();
+}
+function fmt(v) {
+  if (v === null || v === undefined) return "—";
+  if (Number.isInteger(v)) return String(v);
+  const a = Math.abs(v);
+  return a >= 100 ? v.toFixed(1) : a >= 1 ? v.toFixed(2) : v.toFixed(3);
+}
+function el(tag, props = {}, kids = []) {
+  const e = Object.assign(document.createElement(tag), props);
+  kids.forEach(k => e.append(k));
+  return e;
+}
+function featTable(r, group, caption) {
+  const tb = el("tbody");
+  FEATS.filter(f => f[1] === group).forEach(f => {
+    const hint = lang === "ja" ? f[4] : f[5];
+    const name = el("td", {}, [lang === "ja" ? f[2] : f[3], " ", el("code", { textContent: f[0] })]);
+    if (hint) name.append(el("small", { textContent: hint }));
+    tb.append(el("tr", {}, [name, el("td", { className: "v", textContent: fmt(r.feats[f[0]]) })]));
+  });
+  return el("table", {}, [el("caption", { textContent: caption }), tb]);
+}
+function render() {
+  const t = T[lang], box = $("results");
+  box.replaceChildren();
+  rows.forEach(r => {
+    const card = el("div", { className: "card" }, [el("h2", { textContent: r.id })]);
+    const figs = el("div", { className: "imgs" });
+    figs.append(el("figure", {}, [el("img", { src: r.origUrl, alt: t.orig }), el("figcaption", { textContent: t.orig })]));
+    if (r.binUrl) figs.append(el("figure", {}, [el("img", { src: r.binUrl, alt: t.bin }), el("figcaption", { textContent: t.bin })]));
+    card.append(figs);
+    if (!r.feats) {
+      card.append(el("p", { className: "warn", textContent: r.error === "empty" ? t.empty : t.failed }));
+    } else {
+      card.append(el("p", { style: "font-size:.88rem;color:var(--mut);margin:8px 0 0", textContent: t.checkBin }));
+      if (r.feats.res_tree < 600) card.append(el("p", { className: "warn", textContent: t.lowRes(r.feats.res_tree) }));
+      const left = el("div", {}, [featTable(r, "q", t.gQuality), featTable(r, "m", t.gMeta)]);
+      const right = el("div", {}, [featTable(r, "s", t.gStruct)]);
+      card.append(el("div", { className: "tables" }, [left, right]));
+    }
+    box.append(card);
+  });
+  $("toolbar").hidden = rows.length === 0;
+  $("count").textContent = t.count(rows.filter(r => r.feats).length);
+}
+function setEnabled(on) {
+  $("pick").disabled = $("sample").disabled = !on;
+  $("drop").classList.toggle("disabled", !on);
+}
+
+const GLUE = `
+import sys, types, json, math, base64
+sys.path.insert(0, '/home/pyodide')
+sys.modules.setdefault('pandas', types.ModuleType('pandas'))   # only main() needs pandas
+import numpy as np, cv2
+import features as F
+
+def run(path):
+    o, bn = F.features(path)
+    if o is None:
+        return json.dumps({'error': 'empty'})
+    res = {}
+    for k, v in o.items():
+        if hasattr(v, 'item'):
+            v = v.item()
+        if isinstance(v, float) and not math.isfinite(v):
+            v = None
+        res[k] = v
+    ok, buf = cv2.imencode('.png', (~bn).astype(np.uint8) * 255)
+    return json.dumps({'feats': res, 'png': base64.b64encode(buf.tobytes()).decode()})
+`;
+
+async function init() {
+  try {
+    setStatus("loading1");
+    py = await loadPyodide();
+    setStatus("loading2");
+    await py.loadPackage(["numpy", "scipy", "opencv-python", "scikit-image", "pillow"]);
+    const src = await fetch("../features.py").then(r => { if (!r.ok) throw new Error("features.py"); return r.text(); });
+    py.FS.writeFile("/home/pyodide/features.py", src);
+    py.runPython(GLUE);
+    runFn = py.globals.get("run");
+    setStatus("ready");
+    setEnabled(true);
+  } catch (e) {
+    console.error(e);
+    setStatus("loadFail", [], true);
+  }
+}
+
+async function processFiles(files) {
+  if (busy || !runFn || !files.length) return;
+  busy = true; setEnabled(false);
+  const prog = $("prog"); prog.hidden = false; prog.max = files.length; prog.value = 0;
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    setStatus("processing", [i + 1, files.length, f.name]);
+    await new Promise(r => setTimeout(r, 30));   // let the page repaint
+    const id = f.name.replace(/\.[^.]+$/, "");
+    const ext = (f.name.match(/\.[^.]+$/) || [".png"])[0].toLowerCase();
+    const row = { id, feats: null, error: null, origUrl: URL.createObjectURL(f), binUrl: null };
+    try {
+      const path = "/tmp/in" + ext;
+      py.FS.writeFile(path, new Uint8Array(await f.arrayBuffer()));
+      const out = JSON.parse(runFn(path));
+      py.FS.unlink(path);
+      if (out.error) row.error = out.error;
+      else { row.feats = out.feats; row.binUrl = "data:image/png;base64," + out.png; }
+    } catch (e) {
+      console.error(e); row.error = "failed";
+    }
+    rows.push(row);
+    prog.value = i + 1;
+    render();
+  }
+  prog.hidden = true;
+  setStatus("done", [files.length]);
+  busy = false; setEnabled(true);
+}
+
+function downloadCsv() {
+  const esc = s => /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  const lines = [COLS.join(",")];
+  rows.filter(r => r.feats).forEach(r =>
+    lines.push([esc(r.id), ...FEATS.map(f => r.feats[f[0]] ?? "")].join(",")));
+  const blob = new Blob(["﻿" + lines.join("\r\n") + "\r\n"], { type: "text/csv" });
+  const a = el("a", { href: URL.createObjectURL(blob), download: "baum_features.csv" });
+  document.body.append(a); a.click(); a.remove();
+}
+
+$("lang").onclick = () => { lang = lang === "ja" ? "en" : "ja"; applyLang(); };
+$("pick").onclick = () => $("file").click();
+$("file").onchange = e => { processFiles([...e.target.files]); e.target.value = ""; };
+$("sample").onclick = async () => {
+  const fs = await Promise.all(SAMPLES.map(async n =>
+    new File([await (await fetch("../examples/" + n)).blob()], n, { type: "image/png" })));
+  processFiles(fs);
+};
+$("csv").onclick = downloadCsv;
+$("clear").onclick = () => { rows.forEach(r => URL.revokeObjectURL(r.origUrl)); rows.length = 0; render(); setStatus("ready"); };
+const drop = $("drop");
+["dragenter", "dragover"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", e => processFiles([...e.dataTransfer.files]));
+window.addEventListener("dragover", e => e.preventDefault());
+window.addEventListener("drop", e => e.preventDefault());
+
+applyLang();
+init();
+</script>
+</body>
+</html>

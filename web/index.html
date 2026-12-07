@@ -28,10 +28,12 @@
   .toolbar { display:flex; gap:10px; align-items:center; margin: 8px 0 16px; flex-wrap: wrap; }
   .card { background: var(--card); border:1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
   .card h2 { font-size: 1.05rem; margin: 0 0 10px; word-break: break-all; }
-  .imgs { display:grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .imgs { display:grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
   .imgs figure { margin:0; }
   .imgs img { width:100%; max-height: 340px; object-fit: contain; border:1px solid var(--line); background:#fff; border-radius:6px; }
   .imgs figcaption { font-size:.82rem; color: var(--mut); text-align:center; }
+  .legend { font-size:.84rem; color: var(--mut); margin: 8px 0 0; display:flex; flex-wrap:wrap; gap: 4px 16px; }
+  .legend b { font-weight:700; }
   .warn { color: var(--warn); background: var(--warnbg); padding: 6px 10px; border-radius: 4px; font-size: .9rem; margin: 10px 0 0; }
   .tables { display:grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 12px; }
   table { border-collapse: collapse; width:100%; font-size:.88rem; }
@@ -108,8 +110,9 @@ const T = {
     done: n => `${n} 枚の計測が終わりました。`,
     loadFail: "計測プログラムを読み込めませんでした。インターネット接続を確認し、ページを再読み込みしてください。",
     count: n => `${n} 枚`,
-    orig: "元の画像", bin: "計測に使われた線（二値化後）",
-    checkBin: "右の画像で、木の線が欠けていないか、印刷文字や紙の縁が混ざっていないかを必ず確認してください。",
+    orig: "元の画像と切り出し範囲", bin: "計測に使われた線（二値化後）", skel: "線の骨格（細線化後）",
+    checkBin: "赤い枠が木全体を囲んでいるか、中央の画像で木の線が欠けていないか、印刷文字や紙の縁が混ざっていないかを必ず確認してください。",
+    lgBox: "切り出された範囲", lgEnd: "端点", lgJunc: "分岐点", lgCrown: "樹冠の計測範囲（上側60%）の下端", lgGround: "地面の線の計測範囲（下側12%）の上端",
     lowRes: px => `木の長辺が ${px} ピクセルです。600ピクセル未満では、線のふるえ・太さなど線の質の特徴量は信頼できません。`,
     empty: "線を検出できませんでした（白紙、または線が薄すぎます）。",
     failed: "この画像は読み込めませんでした。",
@@ -133,8 +136,9 @@ const T = {
     done: n => `Finished ${n} drawing(s).`,
     loadFail: "Could not load the measurement program. Check your internet connection and reload the page.",
     count: n => `${n} drawing(s)`,
-    orig: "Original", bin: "Lines used for measurement (binarised)",
-    checkBin: "Always check the right-hand image: no missing lines, no printed text or paper edges mixed in.",
+    orig: "Original with crop box", bin: "Lines used for measurement (binarised)", skel: "Skeleton (thinned lines)",
+    checkBin: "Always check that the red box encloses the whole tree and that the middle image has no missing lines and no printed text or paper edges mixed in.",
+    lgBox: "cropped region", lgEnd: "end points", lgJunc: "junctions", lgCrown: "lower limit of the crown region (upper 60%)", lgGround: "upper limit of the ground band (lowest 12%)",
     lowRes: px => `The tree spans ${px} px. Below 600 px, line-quality features (jaggedness, stroke width) are not reliable.`,
     empty: "No lines detected (blank sheet or lines too faint).",
     failed: "This image could not be read.",
@@ -226,9 +230,16 @@ function render() {
   rows.forEach(r => {
     const card = el("div", { className: "card" }, [el("h2", { textContent: r.id })]);
     const figs = el("div", { className: "imgs" });
-    figs.append(el("figure", {}, [el("img", { src: r.origUrl, alt: t.orig }), el("figcaption", { textContent: t.orig })]));
-    if (r.binUrl) figs.append(el("figure", {}, [el("img", { src: r.binUrl, alt: t.bin }), el("figcaption", { textContent: t.bin })]));
+    [[r.boxUrl || r.origUrl, t.orig], [r.binUrl, t.bin], [r.skelUrl, t.skel]].forEach(([src, cap]) => {
+      if (src) figs.append(el("figure", {}, [el("img", { src, alt: cap }), el("figcaption", { textContent: cap })]));
+    });
     card.append(figs);
+    if (r.skelUrl) {
+      const item = (mark, color, text) => el("span", {}, [el("b", { textContent: mark, style: "color:" + color }), " " + text]);
+      card.append(el("p", { className: "legend" }, [
+        item("□", "#dc2828", t.lgBox), item("○", "#1f77b4", t.lgEnd), item("×", "#d62728", t.lgJunc),
+        item("- -", "#2ca02c", t.lgCrown), item("- -", "#9467bd", t.lgGround)]));
+    }
     if (!r.feats) {
       card.append(el("p", { className: "warn", textContent: r.error === "empty" ? t.empty : t.failed }));
     } else {
@@ -253,9 +264,62 @@ import sys, types, json, math, base64
 sys.path.insert(0, '/home/pyodide')
 sys.modules.setdefault('pandas', types.ModuleType('pandas'))   # only main() needs pandas
 import numpy as np, cv2
+from PIL import Image
+from scipy import ndimage as ndi
 import features as F
 
+# features.py is not modified: two of its functions are wrapped so that the crop box and
+# the skeleton it actually used can be drawn.
+_cap = {}
+_crop0, _sg0 = F.crop, F.skel_graph
+def _crop(b, n):
+    ys, xs = np.where(b)
+    _cap['shape'] = b.shape
+    _cap['box'] = (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1) if len(ys) else None
+    return _crop0(b, n)
+def _sg(sk):
+    r = _sg0(sk)
+    _cap['sk'], _cap['ends'], _cap['junc'] = sk, r[1], r[2]
+    return r
+F.crop, F.skel_graph = _crop, _sg
+
+def _b64(img):
+    ok, buf = cv2.imencode('.png', img)
+    return base64.b64encode(buf.tobytes()).decode()
+
+def _overview(path):
+    h, w = _cap['shape']
+    im = Image.open(path).convert('RGBA')
+    im = Image.alpha_composite(Image.new('RGBA', im.size, (255, 255, 255, 255)), im).convert('RGB')
+    img = np.ascontiguousarray(np.asarray(im.resize((w, h), Image.BILINEAR))[..., ::-1])
+    x0, y0, x1, y1 = _cap['box']
+    t = max(2, round(max(h, w) / 250))
+    cv2.rectangle(img, (x0 - t, y0 - t), (x1 + t - 1, y1 + t - 1), (40, 40, 220), t)
+    return img
+
+def _skeleton():
+    sk, ends, junc = _cap['sk'], _cap['ends'], _cap['junc']
+    Z, P = 2, 14
+    h, w = sk.shape
+    img = np.full((h * Z + 2 * P, w * Z + 2 * P, 3), 255, np.uint8)
+    big = cv2.resize(sk.astype(np.uint8), (w * Z, h * Z), interpolation=cv2.INTER_NEAREST) > 0
+    img[P:P + h * Z, P:P + w * Z][big] = (70, 70, 70)
+    cv2.rectangle(img, (P - 1, P - 1), (P + w * Z, P + h * Z), (200, 200, 200), 1)
+    for q, col in ((0.60, (44, 160, 44)), (0.88, (189, 103, 148))):
+        y = P + int(h * q) * Z
+        for x in range(P, P + w * Z, 24):
+            cv2.line(img, (x, y), (min(x + 14, P + w * Z), y), col, 2)
+    lab, k = ndi.label(junc, np.ones((3, 3)))
+    for cy, cx in ndi.center_of_mass(junc, lab, list(range(1, k + 1))):
+        x, y = int(round(cx * Z)) + P, int(round(cy * Z)) + P
+        cv2.line(img, (x - 6, y - 6), (x + 6, y + 6), (40, 39, 214), 2, cv2.LINE_AA)
+        cv2.line(img, (x - 6, y + 6), (x + 6, y - 6), (40, 39, 214), 2, cv2.LINE_AA)
+    for cy, cx in zip(*np.where(ends)):
+        cv2.circle(img, (int(cx) * Z + P, int(cy) * Z + P), 7, (180, 119, 31), 2, cv2.LINE_AA)
+    return img
+
 def run(path):
+    _cap.clear()
     o, bn = F.features(path)
     if o is None:
         return json.dumps({'error': 'empty'})
@@ -266,8 +330,8 @@ def run(path):
         if isinstance(v, float) and not math.isfinite(v):
             v = None
         res[k] = v
-    ok, buf = cv2.imencode('.png', (~bn).astype(np.uint8) * 255)
-    return json.dumps({'feats': res, 'png': base64.b64encode(buf.tobytes()).decode()})
+    return json.dumps({'feats': res, 'png': _b64((~bn).astype(np.uint8) * 255),
+                       'box': _b64(_overview(path)), 'skel': _b64(_skeleton())})
 `;
 
 async function init() {
@@ -298,14 +362,17 @@ async function processFiles(files) {
     await new Promise(r => setTimeout(r, 30));   // let the page repaint
     const id = f.name.replace(/\.[^.]+$/, "");
     const ext = (f.name.match(/\.[^.]+$/) || [".png"])[0].toLowerCase();
-    const row = { id, feats: null, error: null, origUrl: URL.createObjectURL(f), binUrl: null };
+    const row = { id, feats: null, error: null, origUrl: URL.createObjectURL(f), binUrl: null, boxUrl: null, skelUrl: null };
     try {
       const path = "/tmp/in" + ext;
       py.FS.writeFile(path, new Uint8Array(await f.arrayBuffer()));
       const out = JSON.parse(runFn(path));
       py.FS.unlink(path);
       if (out.error) row.error = out.error;
-      else { row.feats = out.feats; row.binUrl = "data:image/png;base64," + out.png; }
+      else {
+        const u = b => "data:image/png;base64," + b;
+        row.feats = out.feats; row.binUrl = u(out.png); row.boxUrl = u(out.box); row.skelUrl = u(out.skel);
+      }
     } catch (e) {
       console.error(e); row.error = "failed";
     }

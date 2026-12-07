@@ -22,6 +22,8 @@
   #drop.over { border-color: var(--acc); background:#eef6f1; }
   #drop.disabled { opacity:.55; }
   #drop p { margin: 0 0 10px; }
+  #drop label { display:block; margin: 12px 0 0; font-size:.88rem; color: var(--mut); }
+  .info { font-size:.88rem; color: var(--mut); margin: 8px 0 0; }
   #status { margin: 14px 0; font-size: .95rem; color: var(--mut); min-height: 1.6em; }
   #status.err { color:#b00020; }
   progress { width: 100%; height: 8px; }
@@ -70,6 +72,7 @@
     <button id="pick" type="button" class="primary" disabled data-t="pick"></button>
     <button id="sample" type="button" disabled data-t="sample"></button>
     <input id="file" type="file" accept="image/png,image/jpeg,image/tiff,.png,.jpg,.jpeg,.tif,.tiff" multiple hidden>
+    <label><input id="edge" type="checkbox" checked> <span data-t="edgeOpt"></span></label>
   </div>
 
   <div id="status"></div>
@@ -102,6 +105,9 @@ const T = {
     note3: "スキャン画像（木の長辺が600ピクセル以上）を想定しています。スマートフォンの写真は影や傾きのため正しく計測できないことがあります。",
     dropText: "ここに画像ファイル（PNG・JPG・TIFF）をドラッグ＆ドロップしてください。複数枚まとめて処理できます。",
     pick: "ファイルを選ぶ", sample: "サンプル画像で試す",
+    edgeOpt: "画像の端に写り込んだノイズ（机、紙の縁、影など）を除く",
+    rotNote: "写真に記録された向きの情報に合わせて、画像を正しい向きに直してから計測しました。",
+    edgeNote: n => `画像の端のノイズを ${n} 個除いてから計測しました。この処理は features.py にはないため、features.py の結果とは一致しません。`,
     csv: "結果をCSVでダウンロード", clear: "結果を消去",
     loading1: "計測プログラムを準備しています（初回は30秒～1分ほどかかります）…",
     loading2: "画像処理ライブラリを読み込んでいます…",
@@ -128,6 +134,9 @@ const T = {
     note3: "Designed for scanned drawings (tree at least 600 px on its long side). Phone photos may fail because of shadows and perspective.",
     dropText: "Drag and drop image files (PNG, JPG, TIFF) here. Several files can be processed at once.",
     pick: "Choose files", sample: "Try sample drawings",
+    edgeOpt: "Remove noise at the image edges (desk, paper edge, shadows)",
+    rotNote: "The image was turned upright according to the orientation recorded in the photo before measurement.",
+    edgeNote: n => `${n} piece(s) of edge noise were removed before measurement. features.py has no such step, so its results will differ.`,
     csv: "Download results as CSV", clear: "Clear results",
     loading1: "Preparing the measurement program (30–60 s on first visit)…",
     loading2: "Loading image-processing libraries…",
@@ -180,7 +189,7 @@ const FEATS = [
   ["res_tree","m","木の長辺（px）","Tree long side (px)","",""],
   ["ink_level","m","線の濃さの基準値","Ink reference level","二値化に用いた値","used for binarisation"],
 ];
-const COLS = ["ID", ...FEATS.map(f => f[0])];
+const COLS = ["ID", ...FEATS.map(f => f[0]), "demo_exif_rotated", "demo_edge_removed"];
 const SAMPLES = ["example_01.png", "example_02.png", "example_03.png"];
 
 let lang = (navigator.language || "ja").startsWith("ja") ? "ja" : "en";
@@ -243,7 +252,9 @@ function render() {
     if (!r.feats) {
       card.append(el("p", { className: "warn", textContent: r.error === "empty" ? t.empty : t.failed }));
     } else {
-      card.append(el("p", { style: "font-size:.88rem;color:var(--mut);margin:8px 0 0", textContent: t.checkBin }));
+      card.append(el("p", { className: "info", textContent: t.checkBin }));
+      if (r.rot) card.append(el("p", { className: "info", textContent: t.rotNote }));
+      if (r.edge) card.append(el("p", { className: "warn", textContent: t.edgeNote(r.edge) }));
       if (r.feats.res_tree < 600) card.append(el("p", { className: "warn", textContent: t.lowRes(r.feats.res_tree) }));
       const left = el("div", {}, [featTable(r, "q", t.gQuality), featTable(r, "m", t.gMeta)]);
       const right = el("div", {}, [featTable(r, "s", t.gStruct)]);
@@ -264,13 +275,14 @@ import sys, types, json, math, base64
 sys.path.insert(0, '/home/pyodide')
 sys.modules.setdefault('pandas', types.ModuleType('pandas'))   # only main() needs pandas
 import numpy as np, cv2
-from PIL import Image
+from PIL import Image, ImageOps
 from scipy import ndimage as ndi
 import features as F
 
 # features.py is not modified: two of its functions are wrapped so that the crop box and
-# the skeleton it actually used can be drawn.
+# the skeleton it actually used can be drawn, and one so that edge noise can be removed first.
 _cap = {}
+_opt = {'edge': True}
 _crop0, _sg0 = F.crop, F.skel_graph
 def _crop(b, n):
     ys, xs = np.where(b)
@@ -282,6 +294,39 @@ def _sg(sk):
     _cap['sk'], _cap['ends'], _cap['junc'] = sk, r[1], r[2]
     return r
 F.crop, F.skel_graph = _crop, _sg
+
+def _edge_noise(b):
+    # drop components that come within 3% of an image border and lie almost entirely (>= 80%)
+    # in the outer 15% band on that side: desk, paper edge, shadows in phone photos.
+    # components closer than 5% of the image size to the main drawing are kept (roots, ground strokes).
+    h, w = b.shape
+    lab, k = ndi.label(b, np.ones((3, 3)))
+    if k == 0:
+        return b, 0
+    m = max(2, int(0.03 * max(h, w)))
+    by, bx = max(m, int(0.15 * h)), max(m, int(0.15 * w))
+    tot = np.bincount(lab.ravel(), minlength=k + 1)
+    drop = np.zeros(k + 1, bool)
+    for touch, band in ((lab[:m], lab[:by]), (lab[-m:], lab[-by:]), (lab[:, :m], lab[:, :bx]), (lab[:, -m:], lab[:, -bx:])):
+        ids = np.unique(touch)
+        ids = ids[ids > 0]
+        inb = np.bincount(band.ravel(), minlength=k + 1)
+        drop[ids] |= inb[ids] >= 0.8 * tot[ids]
+    if drop.any() and not drop[1:].all():
+        main = int(np.argmax(np.where(drop, 0, tot)[1:])) + 1
+        dist = ndi.distance_transform_edt(lab != main)
+        ids = np.where(drop)[0]
+        near = np.asarray(ndi.minimum(dist, lab, ids)) < 0.05 * max(h, w)
+        drop[ids[near]] = False
+    return b & ~drop[lab], int(drop.sum())
+
+_clean0 = F.clean
+def _clean(b):
+    _cap['edge'] = 0
+    if _opt['edge']:
+        b, _cap['edge'] = _edge_noise(b)
+    return _clean0(b)
+F.clean = _clean
 
 def _b64(img):
     ok, buf = cv2.imencode('.png', img)
@@ -318,8 +363,17 @@ def _skeleton():
         cv2.circle(img, (int(cx) * Z + P, int(cy) * Z + P), 7, (180, 119, 31), 2, cv2.LINE_AA)
     return img
 
-def run(path):
+def run(path, edge=True):
     _cap.clear()
+    _opt['edge'] = bool(edge)
+    rot = False
+    try:   # phone photos: apply the EXIF orientation, which features.py does not read
+        im = Image.open(path)
+        if im.getexif().get(0x0112, 1) not in (None, 1):
+            ImageOps.exif_transpose(im).save('/tmp/upright.png')
+            path, rot = '/tmp/upright.png', True
+    except Exception:
+        pass
     o, bn = F.features(path)
     if o is None:
         return json.dumps({'error': 'empty'})
@@ -331,7 +385,8 @@ def run(path):
             v = None
         res[k] = v
     return json.dumps({'feats': res, 'png': _b64((~bn).astype(np.uint8) * 255),
-                       'box': _b64(_overview(path)), 'skel': _b64(_skeleton())})
+                       'box': _b64(_overview(path)), 'skel': _b64(_skeleton()),
+                       'rot': rot, 'edge': _cap.get('edge', 0)})
 `;
 
 async function init() {
@@ -362,16 +417,17 @@ async function processFiles(files) {
     await new Promise(r => setTimeout(r, 30));   // let the page repaint
     const id = f.name.replace(/\.[^.]+$/, "");
     const ext = (f.name.match(/\.[^.]+$/) || [".png"])[0].toLowerCase();
-    const row = { id, feats: null, error: null, origUrl: URL.createObjectURL(f), binUrl: null, boxUrl: null, skelUrl: null };
+    const row = { id, feats: null, error: null, origUrl: URL.createObjectURL(f), binUrl: null, boxUrl: null, skelUrl: null, rot: false, edge: 0 };
     try {
       const path = "/tmp/in" + ext;
       py.FS.writeFile(path, new Uint8Array(await f.arrayBuffer()));
-      const out = JSON.parse(runFn(path));
+      const out = JSON.parse(runFn(path, $("edge").checked));
       py.FS.unlink(path);
       if (out.error) row.error = out.error;
       else {
         const u = b => "data:image/png;base64," + b;
         row.feats = out.feats; row.binUrl = u(out.png); row.boxUrl = u(out.box); row.skelUrl = u(out.skel);
+        row.rot = out.rot; row.edge = out.edge;
       }
     } catch (e) {
       console.error(e); row.error = "failed";
@@ -389,7 +445,7 @@ function downloadCsv() {
   const esc = s => /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   const lines = [COLS.join(",")];
   rows.filter(r => r.feats).forEach(r =>
-    lines.push([esc(r.id), ...FEATS.map(f => r.feats[f[0]] ?? "")].join(",")));
+    lines.push([esc(r.id), ...FEATS.map(f => r.feats[f[0]] ?? ""), r.rot ? 1 : 0, r.edge].join(",")));
   const blob = new Blob(["﻿" + lines.join("\r\n") + "\r\n"], { type: "text/csv" });
   const a = el("a", { href: URL.createObjectURL(blob), download: "baum_features.csv" });
   document.body.append(a); a.click(); a.remove();

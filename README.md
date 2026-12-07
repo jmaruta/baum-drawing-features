@@ -23,13 +23,17 @@ Processing takes about 0.1 s per drawing on one CPU core. Exact definitions are 
 
 ## Quick start
 
-### Option A — in the browser (no installation)
+### Option A — try it in the browser (no installation, nothing uploaded)
+
+Open **https://jmaruta.github.io/baum-drawing-features/web/**, drop scanned drawings onto the page, and read the features next to the binarised drawing; the table can be downloaded as CSV. The page (`web/index.html`, Japanese / English) runs the unmodified `features.py` inside your browser with [Pyodide](https://pyodide.org), so the images never leave your computer. It is meant for trying the method out; the library versions differ from a local installation, so use Option B or C for research.
+
+### Option B — Google Colab
 
 Open `notebooks/baum_features_colab.ipynb` in Google Colab, upload your scanned drawings, run all cells, and download the resulting CSV together with the binarised images for checking.
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jmaruta/baum-drawing-features/blob/main/notebooks/baum_features_colab.ipynb) 
 
-### Option B — on your computer
+### Option C — on your computer
 
 ```bash
 git clone https://github.com/jmaruta/baum-drawing-features.git
@@ -60,6 +64,7 @@ python features.py /path/to/scans my_features.csv my_debug
 features.py                   feature extraction (the only file needed to use the method)
 requirements.txt              Python dependencies
 notebooks/baum_features_colab.ipynb   browser-based runner
+web/index.html                browser demo (Pyodide; served by GitHub Pages from the repository root)
 examples/                     three synthetic drawings for testing (no participant data) and the script that made them
 analysis/
   kappa_cv.py                 agreement with human coding: nested cross-validated cut-offs, κ, sensitivity, specificity

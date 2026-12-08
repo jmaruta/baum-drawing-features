@@ -1,6 +1,6 @@
 # baum-drawing-features
 
-Rule-based image analysis of tree drawings (Baum test): size-invariant features of **line quality** and **structure** extracted from ordinary scanned drawings. No training data, no special hardware.
+Rule-based image analysis of tree drawings (Baum test): size-invariant features of **line quality** and **structure** extracted from ordinary scanned drawings. No special hardware is needed.
 
 Companion code for:
 
@@ -10,7 +10,7 @@ Companion code for:
 
 ## What it does
 
-`features.py` takes a scanned drawing (PNG/JPG/TIFF), flattens the scanner background, binarises the drawing with a contrast-adaptive hysteresis threshold, removes paper edges and printed text, crops the tree and rescales it, and computes 27 features that do not depend on the absolute size of the tree:
+`features.py` takes a scanned drawing (PNG/JPG/TIFF; the orientation recorded by a phone camera is applied), flattens the scanner background, binarises the drawing with a contrast-adaptive hysteresis threshold, removes paper edges and printed text (a thin ground line drawn near the lower edge is kept), crops the tree and rescales it, and computes 27 features that do not depend on the absolute size of the tree:
 
 | Domain | Features |
 |---|---|
@@ -19,7 +19,7 @@ Companion code for:
 
 Processing takes about 0.1 s per drawing on one CPU core. Exact definitions are given in Table 2 of the paper and in the docstrings of `features.py`.
 
-**What it does not do.** It does not diagnose anything, and it does not reproduce every qualitative sign used by human raters: in our data, double-line trunk, crown closure and ground line were reproduced with moderate agreement (κ 0.44–0.52), whereas leaves and fruit were not captured. Line-quality features depend on scan resolution and contrast; see *Recommendations* below.
+**What it does not do.** It does not diagnose anything, and it does not reproduce every qualitative sign used by human raters: in our data, double-line trunk, crown closure and ground line were reproduced with moderate agreement (κ 0.44–0.55), whereas leaves and fruit were not captured. Line-quality features depend on scan resolution and contrast; see *Recommendations* below.
 
 ## Quick start
 

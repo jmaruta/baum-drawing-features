@@ -33,10 +33,15 @@
   .card { border-top: 1px solid #999; padding: 14px 0 6px; margin-bottom: 14px; }
   .card h2 { font-size: 1rem; margin: 0 0 10px; padding: 2px 8px; background:#e8e8e8; border-left: 6px solid #666; word-break: break-all; }
   .imgs { display:grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
-  .imgs figure { margin:0; }
-  .imgs img { width:100%; max-height: 340px; object-fit: contain; border:1px solid #999; background:#fff; }
+  .imgs figure { margin:0; cursor: zoom-in; }
+  .imgs img, .imgs canvas { display:block; width:100%; max-height: 340px; object-fit: contain; border:1px solid #999; background:#fff; }
+  .imgs figure.big { grid-column: 1 / -1; cursor: zoom-out; }
+  .imgs figure.big img, .imgs figure.big canvas { max-height: none; }
   .imgs figcaption { font-size:.82rem; text-align:center; }
   .legend { font-size:.84rem; margin: 8px 0 0; display:flex; flex-wrap:wrap; gap: 2px 16px; }
+  .legend label { cursor:pointer; }
+  .legend input { margin: 0 3px 0 0; vertical-align: -1px; }
+  .legnote { font-size:.8rem; color:#555; margin: 2px 0 0; }
   .warn { color:#a00; font-size: .9rem; margin: 8px 0 0; }
   .warn::before { content: "※ "; }
   .tables { display:grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 12px; align-items:start; }
@@ -118,7 +123,16 @@ const T = {
     loadFail: "計測プログラムを読み込めませんでした。インターネット接続を確認し、ページを再読み込みしてください。",
     count: n => `${n} 枚`,
     orig: "元の画像と切り出し範囲", bin: "計測に使われた線（二値化後）", skel: "線の骨格（細線化後）",
-    lgBox: "切り出された範囲", lgEnd: "端点", lgJunc: "分岐点", lgCrown: "樹冠の計測範囲（上側60%）の下端", lgGround: "地面の線の計測範囲（下側12%）の上端",
+    lgBox: "切り出された範囲（左の画像）",
+    lgEnd: i => `端点（${i.ends}個）`,
+    lgJunc: i => `分岐点＝枝分かれの位置（${i.junc}か所）`,
+    lgCrown: "樹冠の計測範囲（上側60%）の下端",
+    lgHole: "樹冠の囲まれた面積：小さなすき間をふさいだときに線で囲まれる部分",
+    lgCrownW: i => `樹冠幅（${fmt(i.crown_w)}）：上半分で最も幅の広い位置`,
+    lgTrunkW: i => `幹幅（${fmt(i.trunk_w)}）：下から12・18・24・30%の高さでの幅（${i.trunk_ws.join("・")}）の中央値`,
+    lgTrunkX: i => `幹の線：同じ4つの高さで骨格の線を横切る位置（${i.trunk_x.join("・")}本）`,
+    lgGround: "地面の線：計測範囲（下側12%）の上端と、線のある横位置（画像下端の帯）",
+    lgNote: "右の画像（線の骨格）の表示は、チェックを外すと消えます。幅は、木の長辺を512ピクセルにそろえた後のピクセル数です。画像をクリックすると拡大します。",
     empty: "線を検出できませんでした（白紙、または線が薄すぎます）。",
     failed: "この画像は読み込めませんでした。",
     gQuality: "線の質", gStruct: "形の構造", gMeta: "画像の情報",
@@ -145,7 +159,16 @@ const T = {
     loadFail: "Could not load the measurement program. Check your internet connection and reload the page.",
     count: n => `${n} drawing(s)`,
     orig: "Original with crop box", bin: "Lines used for measurement (binarised)", skel: "Skeleton (thinned lines)",
-    lgBox: "cropped region", lgEnd: "end points", lgJunc: "junctions", lgCrown: "lower limit of the crown region (upper 60%)", lgGround: "upper limit of the ground band (lowest 12%)",
+    lgBox: "cropped region (left image)",
+    lgEnd: i => `end points (${i.ends})`,
+    lgJunc: i => `junctions = branching points (${i.junc})`,
+    lgCrown: "lower limit of the crown region (upper 60%)",
+    lgHole: "crown enclosed area: region enclosed by lines after small gaps are bridged",
+    lgCrownW: i => `crown width (${fmt(i.crown_w)}): widest row in the upper half`,
+    lgTrunkW: i => `trunk width (${fmt(i.trunk_w)}): median of the widths (${i.trunk_ws.join(", ")}) at 12, 18, 24 and 30% height from the bottom`,
+    lgTrunkX: i => `trunk lines: where the skeleton crosses the same four heights (${i.trunk_x.join(", ")} lines)`,
+    lgGround: "ground line: upper limit of the ground band (lowest 12%) and the columns that contain ink (bar under the image)",
+    lgNote: "Untick an item to hide it in the skeleton image (right). Widths are in pixels after the tree's long side is scaled to 512. Click an image to enlarge it.",
     empty: "No lines detected (blank sheet or lines too faint).",
     failed: "This image could not be read.",
     gQuality: "Line quality", gStruct: "Structure", gMeta: "Image information",
@@ -187,11 +210,19 @@ const FEATS = [
   ["ink_level","m","線の濃さの基準値","Ink reference level","二値化に用いた値","used for binarisation"],
 ];
 const COLS = ["ID", ...FEATS.map(f => f[0]), "demo_exif_rotated", "demo_edge_removed"];
+// overlays of the skeleton image: [layer, legend mark, colour, text key]; LAYERS is the legend order, DRAW the paint order
+const LAYERS = [
+  ["ends", "○", "#1f77b4", "lgEnd"], ["junc", "×", "#d62728", "lgJunc"],
+  ["crownw", "↔", "#ff7f0e", "lgCrownW"], ["trunkw", "↔", "#8c564b", "lgTrunkW"], ["trunkx", "●", "#d100a0", "lgTrunkX"],
+  ["hole", "■", "#17becf", "lgHole"], ["crownline", "- -", "#2ca02c", "lgCrown"], ["ground", "- -", "#9467bd", "lgGround"],
+];
+const DRAW = ["hole", "crownline", "ground", "trunkw", "crownw", "trunkx", "junc", "ends"];
+const layerOn = Object.fromEntries(LAYERS.map(l => [l[0], true]));
 const SAMPLES = ["example_01.png", "example_02.png", "example_03.png"];
 
 let lang = (navigator.language || "ja").startsWith("ja") ? "ja" : "en";
 let statusKey = null, statusArgs = [];
-const rows = [];   // {id, feats|null, error, origUrl, binUrl}
+const rows = [];   // {id, feats|null, error, origUrl, binUrl, boxUrl, layers, info}
 let py = null, runFn = null, busy = false;
 const $ = id => document.getElementById(id);
 
@@ -236,15 +267,27 @@ function render() {
   rows.forEach(r => {
     const card = el("div", { className: "card" }, [el("h2", { textContent: r.id })]);
     const figs = el("div", { className: "imgs" });
-    [[r.boxUrl || r.origUrl, t.orig], [r.binUrl, t.bin], [r.skelUrl, t.skel]].forEach(([src, cap]) => {
-      if (src) figs.append(el("figure", {}, [el("img", { src, alt: cap }), el("figcaption", { textContent: cap })]));
-    });
+    const fig = (pic, cap) => {
+      const f = el("figure", {}, [pic, el("figcaption", { textContent: cap })]);
+      f.onclick = () => f.classList.toggle("big");
+      figs.append(f);
+    };
+    [[r.boxUrl || r.origUrl, t.orig], [r.binUrl, t.bin]].forEach(([src, cap]) => { if (src) fig(el("img", { src, alt: cap }), cap); });
     card.append(figs);
-    if (r.skelUrl) {
-      const item = (mark, color, text) => el("span", {}, [el("b", { textContent: mark, style: "color:" + color }), " " + text]);
-      card.append(el("p", { className: "legend" }, [
-        item("□", "#dc2828", t.lgBox), item("○", "#1f77b4", t.lgEnd), item("×", "#d62728", t.lgJunc),
-        item("- -", "#2ca02c", t.lgCrown), item("- -", "#9467bd", t.lgGround)]));
+    if (r.layers) {
+      const cv = el("canvas", { className: "skel", width: r.layers.base.naturalWidth, height: r.layers.base.naturalHeight });
+      cv.setAttribute("role", "img"); cv.setAttribute("aria-label", t.skel);
+      cv._row = r; drawSkel(cv);
+      fig(cv, t.skel);
+      const mark = (m, color) => el("b", { textContent: m, style: "color:" + color });
+      const items = [el("span", {}, [mark("□", "#dc2828"), " " + t.lgBox])];
+      LAYERS.forEach(([k, m, color, key]) => {
+        const cb = el("input", { type: "checkbox", checked: layerOn[k] });
+        cb.dataset.layer = k;
+        cb.onchange = () => setLayer(k, cb.checked);
+        items.push(el("label", {}, [cb, mark(m, color), " " + (typeof t[key] === "function" ? t[key](r.info) : t[key])]));
+      });
+      card.append(el("p", { className: "legend" }, items), el("p", { className: "legnote", textContent: t.lgNote }));
     }
     if (!r.feats) {
       card.append(el("p", { className: "warn", textContent: r.error === "empty" ? t.empty : t.failed }));
@@ -259,6 +302,17 @@ function render() {
   });
   $("toolbar").hidden = rows.length === 0;
   $("count").textContent = t.count(rows.filter(r => r.feats).length);
+}
+function drawSkel(cv) {
+  const g = cv.getContext("2d"), L = cv._row.layers;
+  g.clearRect(0, 0, cv.width, cv.height);
+  g.drawImage(L.base, 0, 0);
+  DRAW.forEach(k => { if (layerOn[k] && L[k]) g.drawImage(L[k], 0, 0); });
+}
+function setLayer(k, on) {   // one switch for all cards
+  layerOn[k] = on;
+  document.querySelectorAll('input[data-layer="' + k + '"]').forEach(c => c.checked = on);
+  document.querySelectorAll("canvas.skel").forEach(drawSkel);
 }
 function setEnabled(on) {
   $("pick").disabled = $("sample").disabled = !on;
@@ -337,26 +391,101 @@ def _overview(path):
     cv2.rectangle(img, (x0 - t, y0 - t), (x1 + t - 1, y1 + t - 1), (40, 40, 220), t)
     return img
 
-def _skeleton():
+def _rgba(m, rgb, a=1.0):
+    out = np.zeros(m.shape + (4,), np.uint8)
+    out[..., 0], out[..., 1], out[..., 2] = rgb[2], rgb[1], rgb[0]
+    out[..., 3] = (m * a).astype(np.uint8)
+    return out
+
+def _extent(m):
+    # per row: first and last ink column, and the width between them (0 for an empty row)
+    x0 = m.argmax(1)
+    x1 = m.shape[1] - 1 - m[:, ::-1].argmax(1)
+    return x0, x1, np.where(m.any(1), x1 - x0 + 1, 0)
+
+def _layers(bn):
+    # skeleton image plus one transparent overlay per measurement, so that each can be switched off.
+    # The measurements are recomputed here from the same normalised drawing, exactly as in features.py.
     sk, ends, junc = _cap['sk'], _cap['ends'], _cap['junc']
     Z, P = 2, 14
     h, w = sk.shape
-    img = np.full((h * Z + 2 * P, w * Z + 2 * P, 3), 255, np.uint8)
-    big = cv2.resize(sk.astype(np.uint8), (w * Z, h * Z), interpolation=cv2.INTER_NEAREST) > 0
-    img[P:P + h * Z, P:P + w * Z][big] = (70, 70, 70)
-    cv2.rectangle(img, (P - 1, P - 1), (P + w * Z, P + h * Z), (200, 200, 200), 1)
-    for q, col in ((0.60, (44, 160, 44)), (0.88, (189, 103, 148))):
-        y = P + int(h * q) * Z
+    X0, X1, Y = (lambda x: P + int(x) * Z), (lambda x: P + (int(x) + 1) * Z - 1), (lambda y: P + int(y) * Z + Z // 2)
+    new = lambda: np.zeros((h * Z + 2 * P, w * Z + 2 * P), np.uint8)
+    def dash(m, y):
         for x in range(P, P + w * Z, 24):
-            cv2.line(img, (x, y), (min(x + 14, P + w * Z), y), col, 2)
+            cv2.line(m, (x, y), (min(x + 14, P + w * Z), y), 255, 2)
+    def span(m, r, xa, xb):
+        cv2.line(m, (X0(xa), Y(r)), (X1(xb), Y(r)), 255, 3, cv2.LINE_AA)
+        for x in (X0(xa), X1(xb)):
+            cv2.line(m, (x, Y(r) - 8), (x, Y(r) + 8), 255, 3, cv2.LINE_AA)
+    L, info = {}, {}
+
+    base = np.full((h * Z + 2 * P, w * Z + 2 * P, 3), 255, np.uint8)
+    big = cv2.resize(sk.astype(np.uint8), (w * Z, h * Z), interpolation=cv2.INTER_NEAREST) > 0
+    base[P:P + h * Z, P:P + w * Z][big] = (70, 70, 70)
+    cv2.rectangle(base, (P - 1, P - 1), (P + w * Z, P + h * Z), (200, 200, 200), 1)
+    L['base'] = base
+
+    m = new()                                   # end points
+    for cy, cx in zip(*np.where(ends)):
+        cv2.circle(m, (int(cx) * Z + P, int(cy) * Z + P), 7, 255, 2, cv2.LINE_AA)
+    L['ends'], info['ends'] = _rgba(m, (31, 119, 180)), int(ends.sum())
+
+    m = new()                                   # junctions (branching points)
     lab, k = ndi.label(junc, np.ones((3, 3)))
     for cy, cx in ndi.center_of_mass(junc, lab, list(range(1, k + 1))):
         x, y = int(round(cx * Z)) + P, int(round(cy * Z)) + P
-        cv2.line(img, (x - 6, y - 6), (x + 6, y + 6), (40, 39, 214), 2, cv2.LINE_AA)
-        cv2.line(img, (x - 6, y + 6), (x + 6, y - 6), (40, 39, 214), 2, cv2.LINE_AA)
-    for cy, cx in zip(*np.where(ends)):
-        cv2.circle(img, (int(cx) * Z + P, int(cy) * Z + P), 7, (180, 119, 31), 2, cv2.LINE_AA)
-    return img
+        cv2.line(m, (x - 6, y - 6), (x + 6, y + 6), 255, 2, cv2.LINE_AA)
+        cv2.line(m, (x - 6, y + 6), (x + 6, y - 6), 255, 2, cv2.LINE_AA)
+    L['junc'], info['junc'] = _rgba(m, (214, 39, 40)), int(k)
+
+    m = new(); dash(m, P + int(h * 0.60) * Z)   # lower limit of the crown region
+    L['crownline'] = _rgba(m, (44, 160, 44))
+
+    m = new(); dash(m, P + int(h * 0.88) * Z)   # ground band, and the columns of it that contain ink
+    cols = np.r_[0, bn[int(h * 0.88):].any(0).astype(int), 0]
+    for a, b in zip(np.where(np.diff(cols) == 1)[0], np.where(np.diff(cols) == -1)[0]):
+        cv2.rectangle(m, (X0(a), P + h * Z + 4), (X1(b - 1), P + h * Z + 10), 255, -1)
+    L['ground'] = _rgba(m, (148, 103, 189))
+
+    filled = ndi.binary_fill_holes(bn)
+    shape = filled | bn
+    m = new()                                   # crown width: widest row of the upper half
+    x0, x1, wd = _extent(shape[:h // 2])
+    r = int(wd.argmax()) if wd.size else 0
+    info['crown_w'] = int(wd[r]) if wd.size else 0
+    if info['crown_w']:
+        span(m, r, x0[r], x1[r])
+    L['crownw'] = _rgba(m, (255, 127, 14))
+
+    rows = [min(int(h * (1 - q)), h - 1) for q in (0.12, 0.18, 0.24, 0.30)]
+    m = new()                                   # trunk width at four heights
+    x0, x1, wd = _extent(shape[rows])
+    for i, r in enumerate(rows):
+        if wd[i]:
+            span(m, r, x0[i], x1[i])
+    L['trunkw'] = _rgba(m, (140, 86, 75))
+    info['trunk_ws'], info['trunk_w'] = [int(v) for v in wd], float(np.median(wd))
+
+    m = new(); info['trunk_x'] = []             # trunk lines: skeleton crossings at the same heights
+    for r in rows:
+        d = np.diff(np.r_[0, sk[r].astype(int), 0])
+        a, b = np.where(d == 1)[0], np.where(d == -1)[0]
+        info['trunk_x'].append(int(len(a)))
+        cv2.line(m, (P, Y(r)), (P + w * Z - 1, Y(r)), 255, 1)
+        for xa, xb in zip(a, b):
+            cv2.circle(m, ((X0(xa) + X1(xb - 1)) // 2, Y(r)), 4, 255, -1, cv2.LINE_AA)
+    L['trunkx'] = _rgba(m, (209, 0, 160))
+
+    up = bn[:max(2, int(h * 0.6))]              # crown enclosed area (crown_hole_seal)
+    c = cv2.morphologyEx(up.astype(np.uint8), cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13))) > 0
+    c[-1, :] = True
+    hole = (ndi.binary_fill_holes(c) & ~c).astype(np.uint8) * 255
+    m = new()
+    m[P:P + up.shape[0] * Z, P:P + w * Z] = cv2.resize(hole, (w * Z, up.shape[0] * Z), interpolation=cv2.INTER_NEAREST)
+    L['hole'] = _rgba(m, (23, 190, 207), 0.4)
+    info['hole'] = float(hole.astype(bool).sum() / up.size)
+    return {k: _b64(v) for k, v in L.items()}, info
 
 def run(path, edge=True):
     _cap.clear()
@@ -379,8 +508,9 @@ def run(path, edge=True):
         if isinstance(v, float) and not math.isfinite(v):
             v = None
         res[k] = v
+    layers, info = _layers(bn)
     return json.dumps({'feats': res, 'png': _b64((~bn).astype(np.uint8) * 255),
-                       'box': _b64(_overview(path)), 'skel': _b64(_skeleton()),
+                       'box': _b64(_overview(path)), 'layers': layers, 'info': info,
                        'rot': rot, 'edge': _cap.get('edge', 0)})
 `;
 
@@ -412,7 +542,7 @@ async function processFiles(files) {
     await new Promise(r => setTimeout(r, 30));   // let the page repaint
     const id = f.name.replace(/\.[^.]+$/, "");
     const ext = (f.name.match(/\.[^.]+$/) || [".png"])[0].toLowerCase();
-    const row = { id, feats: null, error: null, origUrl: URL.createObjectURL(f), binUrl: null, boxUrl: null, skelUrl: null, rot: false, edge: 0 };
+    const row = { id, feats: null, error: null, origUrl: URL.createObjectURL(f), binUrl: null, boxUrl: null, layers: null, info: null, rot: false, edge: 0 };
     try {
       const path = "/tmp/in" + ext;
       py.FS.writeFile(path, new Uint8Array(await f.arrayBuffer()));
@@ -421,7 +551,9 @@ async function processFiles(files) {
       if (out.error) row.error = out.error;
       else {
         const u = b => "data:image/png;base64," + b;
-        row.feats = out.feats; row.binUrl = u(out.png); row.boxUrl = u(out.box); row.skelUrl = u(out.skel);
+        const layers = {};
+        for (const [k, b] of Object.entries(out.layers)) { const im = new Image(); im.src = u(b); await im.decode(); layers[k] = im; }
+        row.feats = out.feats; row.binUrl = u(out.png); row.boxUrl = u(out.box); row.layers = layers; row.info = out.info;
         row.rot = out.rot; row.edge = out.edge;
       }
     } catch (e) {

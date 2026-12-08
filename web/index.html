@@ -23,7 +23,6 @@
   #drop.disabled { color:#888; }
   #drop p { margin: 0 0 10px; }
   #drop label { display:block; margin: 12px 0 0; font-size:.88rem; }
-  .info { font-size:.88rem; margin: 8px 0 0; }
   #status { margin: 12px 0; font-size: .93rem; min-height: 1.7em; }
   #status.err { color:#c00; font-weight:bold; }
   progress { width: 100%; height: 12px; }
@@ -41,7 +40,6 @@
   .legend { font-size:.84rem; margin: 8px 0 0; display:flex; flex-wrap:wrap; gap: 2px 16px; }
   .legend label { cursor:pointer; }
   .legend input { margin: 0 3px 0 0; vertical-align: -1px; }
-  .legnote { font-size:.8rem; color:#555; margin: 2px 0 0; }
   .warn { color:#a00; font-size: .9rem; margin: 8px 0 0; }
   .warn::before { content: "※ "; }
   .tables { display:grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 12px; align-items:start; }
@@ -112,7 +110,6 @@ const T = {
     dropText: "ここに画像ファイル（PNG・JPG・TIFF）をドラッグ＆ドロップしてください。複数枚まとめて処理できます。",
     pick: "ファイルを選ぶ", sample: "サンプル画像で試す",
     edgeOpt: "画像の端に写り込んだノイズ（机、紙の縁、影など）を除く",
-    rotNote: "写真に記録された向きの情報に合わせて、画像を正しい向きに直してから計測しました。",
     edgeNote: n => `画像の端のノイズを ${n} 個除いてから計測しました。GitHubで公開しているプログラムにはこの処理がないため、結果が一致しないことがあります。`,
     csv: "結果をCSVでダウンロード", clear: "結果を消去",
     loading1: "計測プログラムを準備しています（初回は30秒～1分ほどかかります）…",
@@ -123,16 +120,15 @@ const T = {
     loadFail: "計測プログラムを読み込めませんでした。インターネット接続を確認し、ページを再読み込みしてください。",
     count: n => `${n} 枚`,
     orig: "元の画像と切り出し範囲", bin: "計測に使われた線（二値化後）", skel: "線の骨格（細線化後）",
-    lgBox: "切り出された範囲（左の画像）",
+    lgBox: "切り出された範囲",
     lgEnd: i => `端点（${i.ends}個）`,
     lgJunc: i => `分岐点＝枝分かれの位置（${i.junc}か所）`,
     lgCrown: "樹冠の計測範囲（上側60%）の下端",
     lgHole: "樹冠の囲まれた面積：小さなすき間をふさいだときに線で囲まれる部分",
-    lgCrownW: i => `樹冠幅（${fmt(i.crown_w)}）：上半分で最も幅の広い位置`,
-    lgTrunkW: i => `幹幅（${fmt(i.trunk_w)}）：下から12・18・24・30%の高さでの幅（${i.trunk_ws.join("・")}）の中央値`,
+    lgCrownW: "樹冠幅：上半分で最も幅の広い位置",
+    lgTrunkW: "幹幅：下から12・18・24・30%の高さでの幅",
     lgTrunkX: i => `幹の線：同じ4つの高さで骨格の線を横切る位置（${i.trunk_x.join("・")}本）`,
     lgGround: "地面の線：計測範囲（下側12%）の上端と、線のある横位置（画像下端の帯）",
-    lgNote: "右の画像（線の骨格）の表示は、チェックを外すと消えます。幅は、木の長辺を512ピクセルにそろえた後のピクセル数です。画像をクリックすると拡大します。",
     empty: "線を検出できませんでした（白紙、または線が薄すぎます）。",
     failed: "この画像は読み込めませんでした。",
     gQuality: "線の質", gStruct: "形の構造", gMeta: "画像の情報",
@@ -148,7 +144,6 @@ const T = {
     dropText: "Drag and drop image files (PNG, JPG, TIFF) here. Several files can be processed at once.",
     pick: "Choose files", sample: "Try sample drawings",
     edgeOpt: "Remove noise at the image edges (desk, paper edge, shadows)",
-    rotNote: "The image was turned upright according to the orientation recorded in the photo before measurement.",
     edgeNote: n => `${n} piece(s) of edge noise were removed before measurement. The program in the GitHub repository has no such step, so results may differ.`,
     csv: "Download results as CSV", clear: "Clear results",
     loading1: "Preparing the measurement program (30–60 s on first visit)…",
@@ -159,16 +154,15 @@ const T = {
     loadFail: "Could not load the measurement program. Check your internet connection and reload the page.",
     count: n => `${n} drawing(s)`,
     orig: "Original with crop box", bin: "Lines used for measurement (binarised)", skel: "Skeleton (thinned lines)",
-    lgBox: "cropped region (left image)",
+    lgBox: "cropped region",
     lgEnd: i => `end points (${i.ends})`,
     lgJunc: i => `junctions = branching points (${i.junc})`,
     lgCrown: "lower limit of the crown region (upper 60%)",
     lgHole: "crown enclosed area: region enclosed by lines after small gaps are bridged",
-    lgCrownW: i => `crown width (${fmt(i.crown_w)}): widest row in the upper half`,
-    lgTrunkW: i => `trunk width (${fmt(i.trunk_w)}): median of the widths (${i.trunk_ws.join(", ")}) at 12, 18, 24 and 30% height from the bottom`,
+    lgCrownW: "crown width: widest row in the upper half",
+    lgTrunkW: "trunk width: widths at 12, 18, 24 and 30% height from the bottom",
     lgTrunkX: i => `trunk lines: where the skeleton crosses the same four heights (${i.trunk_x.join(", ")} lines)`,
     lgGround: "ground line: upper limit of the ground band (lowest 12%) and the columns that contain ink (bar under the image)",
-    lgNote: "Untick an item to hide it in the skeleton image (right). Widths are in pixels after the tree's long side is scaled to 512. Click an image to enlarge it.",
     empty: "No lines detected (blank sheet or lines too faint).",
     failed: "This image could not be read.",
     gQuality: "Line quality", gStruct: "Structure", gMeta: "Image information",
@@ -287,12 +281,11 @@ function render() {
         cb.onchange = () => setLayer(k, cb.checked);
         items.push(el("label", {}, [cb, mark(m, color), " " + (typeof t[key] === "function" ? t[key](r.info) : t[key])]));
       });
-      card.append(el("p", { className: "legend" }, items), el("p", { className: "legnote", textContent: t.lgNote }));
+      card.append(el("p", { className: "legend" }, items));
     }
     if (!r.feats) {
       card.append(el("p", { className: "warn", textContent: r.error === "empty" ? t.empty : t.failed }));
     } else {
-      if (r.rot) card.append(el("p", { className: "info", textContent: t.rotNote }));
       if (r.edge) card.append(el("p", { className: "warn", textContent: t.edgeNote(r.edge) }));
       const left = el("div", {}, [featTable(r, "q", t.gQuality), featTable(r, "m", t.gMeta)]);
       const right = el("div", {}, [featTable(r, "s", t.gStruct)]);

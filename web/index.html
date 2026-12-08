@@ -127,7 +127,7 @@ const T = {
     lgHole: "樹冠の囲まれた面積：小さなすき間をふさいだときに線で囲まれる部分",
     lgCrownW: "樹冠幅：上半分で最も幅の広い位置",
     lgTrunkW: "幹幅：下から12・18・24・30%の高さでの幅",
-    lgTrunkX: i => `幹の線：同じ4つの高さで骨格の線を横切る位置（${i.trunk_x.join("・")}本）`,
+    lgTrunkX: i => `幹の線：同じ4つの高さを通る骨格の線（各高さで${i.trunk_x.join("・")}本）`,
     lgGround: "地面の線：計測範囲（下側12%）の上端と、線のある横位置（画像下端の帯）",
     empty: "線を検出できませんでした（白紙、または線が薄すぎます）。",
     failed: "この画像は読み込めませんでした。",
@@ -161,7 +161,7 @@ const T = {
     lgHole: "crown enclosed area: region enclosed by lines after small gaps are bridged",
     lgCrownW: "crown width: widest row in the upper half",
     lgTrunkW: "trunk width: widths at 12, 18, 24 and 30% height from the bottom",
-    lgTrunkX: i => `trunk lines: where the skeleton crosses the same four heights (${i.trunk_x.join(", ")} lines)`,
+    lgTrunkX: i => `trunk lines: skeleton lines that cross the same four heights (${i.trunk_x.join(", ")} lines)`,
     lgGround: "ground line: upper limit of the ground band (lowest 12%) and the columns that contain ink (bar under the image)",
     empty: "No lines detected (blank sheet or lines too faint).",
     failed: "This image could not be read.",
@@ -207,7 +207,7 @@ const COLS = ["ID", ...FEATS.map(f => f[0]), "demo_exif_rotated", "demo_edge_rem
 // overlays of the skeleton image: [layer, legend mark, colour, text key]; LAYERS is the legend order, DRAW the paint order
 const LAYERS = [
   ["ends", "○", "#1f77b4", "lgEnd"], ["junc", "×", "#d62728", "lgJunc"],
-  ["crownw", "↔", "#ff7f0e", "lgCrownW"], ["trunkw", "↔", "#8c564b", "lgTrunkW"], ["trunkx", "●", "#d100a0", "lgTrunkX"],
+  ["crownw", "↔", "#ff7f0e", "lgCrownW"], ["trunkw", "↔", "#8c564b", "lgTrunkW"], ["trunkx", "━", "#d100a0", "lgTrunkX"],
   ["hole", "■", "#17becf", "lgHole"], ["crownline", "- -", "#2ca02c", "lgCrown"], ["ground", "- -", "#9467bd", "lgGround"],
 ];
 const DRAW = ["hole", "crownline", "ground", "trunkw", "crownw", "trunkx", "junc", "ends"];
@@ -460,14 +460,18 @@ def _layers(bn):
     L['trunkw'] = _rgba(m, (140, 86, 75))
     info['trunk_ws'], info['trunk_w'] = [int(v) for v in wd], float(np.median(wd))
 
-    m = new(); info['trunk_x'] = []             # trunk lines: skeleton crossings at the same heights
+    m = new(); info['trunk_x'] = []             # trunk lines: the skeleton lines that cross the same heights
     for r in rows:
-        d = np.diff(np.r_[0, sk[r].astype(int), 0])
-        a, b = np.where(d == 1)[0], np.where(d == -1)[0]
-        info['trunk_x'].append(int(len(a)))
+        info['trunk_x'].append(F.crossings(sk[r]))
         cv2.line(m, (P, Y(r)), (P + w * Z - 1, Y(r)), 255, 1)
-        for xa, xb in zip(a, b):
-            cv2.circle(m, ((X0(xa) + X1(xb - 1)) // 2, Y(r)), 4, 255, -1, cv2.LINE_AA)
+    r0, r1 = min(rows), max(rows)
+    lab, k = ndi.label(sk[r0:r1 + 1], np.ones((3, 3)))
+    ids = np.unique(lab[[r - r0 for r in rows]])
+    band = np.zeros(sk.shape, np.uint8)
+    band[r0:r1 + 1] = np.isin(lab, ids[ids > 0])
+    band = cv2.resize(band, (w * Z, h * Z), interpolation=cv2.INTER_NEAREST)
+    box = m[P:P + h * Z, P:P + w * Z]
+    box[cv2.dilate(band, np.ones((5, 5), np.uint8)) > 0] = 255
     L['trunkx'] = _rgba(m, (209, 0, 160))
 
     up = bn[:max(2, int(h * 0.6))]              # crown enclosed area (crown_hole_seal)
@@ -513,7 +517,7 @@ async function init() {
     py = await loadPyodide();
     setStatus("loading2");
     await py.loadPackage(["numpy", "scipy", "opencv-python", "scikit-image", "pillow"]);
-    const src = await fetch("../features.py").then(r => { if (!r.ok) throw new Error("features.py"); return r.text(); });
+    const src = await fetch("../features.py", { cache: "no-cache" }).then(r => { if (!r.ok) throw new Error("features.py"); return r.text(); });
     py.FS.writeFile("/home/pyodide/features.py", src);
     py.runPython(GLUE);
     runFn = py.globals.get("run");

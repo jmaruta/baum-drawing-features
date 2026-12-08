@@ -8,12 +8,12 @@ Usage:
 [debug_dir]             optional; writes the binarised drawing of every image for visual checking
 
 The 27 features are defined in the accompanying paper (Table 2) and in README.md.
-No training data are needed; cut-offs for classifying qualitative signs must be calibrated
-against human coding (see analysis/kappa_cv.py).
+Cut-offs for classifying qualitative signs must be calibrated against human coding
+(see analysis/kappa_cv.py).
 """
 import sys, glob, os
 import numpy as np, pandas as pd, cv2
-from PIL import Image
+from PIL import Image, ImageOps
 from skimage.morphology import skeletonize, remove_small_objects
 from skimage.measure import label, regionprops
 from scipy import ndimage as ndi
@@ -21,8 +21,13 @@ from scipy import ndimage as ndi
 NORM = 512  # long side (px) of the tree after normalisation
 
 
+def open_upright(f):
+    """open an image and apply its EXIF orientation (phone photos are often stored sideways)"""
+    return ImageOps.exif_transpose(Image.open(f))
+
+
 def load_gray(f):
-    im = Image.open(f).convert('RGBA')
+    im = open_upright(f).convert('RGBA')
     a = np.asarray(im).astype(np.float32)
     rgb, al = a[..., :3], a[..., 3:] / 255.0
     g = (rgb * al + 255 * (1 - al)).mean(-1)          # composite on white
@@ -57,16 +62,30 @@ def binarise(n):
 
 
 def remove_border_lines(b):
-    """remove straight paper-edge / ruled lines that hug the image border"""
+    """remove straight paper-edge / ruled lines and scanner-shadow bands that hug the image border.
+    At the bottom, a single thin line with clean paper above and below is kept: it is usually a drawn
+    ground line. Thick bands, lines at the very edge, and lines inside a shaded area are removed."""
     h, w = b.shape
     out = b.copy()
-    for axis, L in ((0, h), (1, w)):
-        prof = b.mean(axis=1 - axis) if axis == 0 else b.mean(axis=0)
-    # rows
     rows = b.mean(1)
-    for r in np.where(rows > 0.6)[0]:
-        if r < 0.12 * h or r > 0.88 * h:
-            out[max(0, r - 2):r + 3] = False
+    hit = np.where(rows > 0.6)[0]
+    for r in hit[hit < 0.12 * h]:
+        out[max(0, r - 2):r + 3] = False
+    runs = []                                   # consecutive long rows in the bottom 12%
+    for r in hit[hit > 0.88 * h]:
+        if runs and r - runs[-1][1] <= 3:
+            runs[-1][1] = r
+        else:
+            runs.append([r, r])
+    pad = max(8, int(round(0.02 * h)))
+    for r0, r1 in runs:
+        above = rows[max(0, r0 - 3 - pad):max(0, r0 - 3)]
+        below = rows[r1 + 4:r1 + 4 + pad]
+        clean_paper = max(above.mean() if above.size else 1.0, below.mean() if below.size else 0.0) < 0.3
+        thin = (r1 - r0 + 1) <= max(5, int(round(0.008 * h)))
+        if len(runs) == 1 and thin and clean_paper and (h - 1 - r1) >= 2:
+            continue                            # drawn ground line: keep
+        out[max(0, r0 - 2):r1 + 3] = False
     cols = b.mean(0)
     for c in np.where(cols > 0.6)[0]:
         if c < 0.12 * w or c > 0.88 * w:
@@ -219,7 +238,7 @@ def features(f):
     b = clean(b)
     b, n = crop(b, n)
     H, W = b.shape
-    out = {'ink_level': float(thr), 'res_long': int(max(Image.open(f).size)), 'res_tree': int(max(H, W))}
+    out = {'ink_level': float(thr), 'res_long': int(max(open_upright(f).size)), 'res_tree': int(max(H, W))}
     if b.sum() < 30:
         return None, None
     # ---------- line-quality on (≤1000px) working resolution ----------

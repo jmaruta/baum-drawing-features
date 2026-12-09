@@ -362,6 +362,24 @@ def _edge_noise(b):
         drop[ids[near]] = False
     return b & ~drop[lab], int(drop.sum())
 
+_lg0 = F.load_gray
+def _load_gray(f):
+    # same values as features.load_gray, computed in strips: a large phone photo converted
+    # in one piece needs several GB in the browser and can crash the page
+    im = F.open_upright(f).convert('RGBA')
+    w, h = im.size
+    g = np.empty((h, w), np.float32)
+    for y in range(0, h, 256):
+        a = np.asarray(im.crop((0, y, w, min(y + 256, h)))).astype(np.float32)
+        rgb, al = a[..., :3], a[..., 3:] / 255.0
+        g[y:y + 256] = (rgb * al + 255 * (1 - al)).mean(-1)
+    del im
+    s = 1000 / max(h, w)
+    if s < 1:
+        g = cv2.resize(g, (int(w * s), int(h * s)), interpolation=cv2.INTER_AREA)
+    return g
+F.load_gray = _load_gray
+
 _clean0 = F.clean
 def _clean(b):
     _cap['edge'] = 0
@@ -376,7 +394,9 @@ def _b64(img):
 
 def _overview(path):
     h, w = _cap['shape']
-    im = Image.open(path).convert('RGBA')
+    im = Image.open(path)
+    im.draft('RGB', (max(h, w), max(h, w)))       # display only: let the JPEG decoder shrink a large photo
+    im = ImageOps.exif_transpose(im).convert('RGBA')
     im = Image.alpha_composite(Image.new('RGBA', im.size, (255, 255, 255, 255)), im).convert('RGB')
     img = np.ascontiguousarray(np.asarray(im.resize((w, h), Image.BILINEAR))[..., ::-1])
     x0, y0, x1, y1 = _cap['box']
@@ -487,14 +507,10 @@ def _layers(bn):
 def run(path, edge=True):
     _cap.clear()
     _opt['edge'] = bool(edge)
-    rot = False
-    try:   # phone photos: apply the EXIF orientation, which features.py does not read
-        im = Image.open(path)
-        if im.getexif().get(0x0112, 1) not in (None, 1):
-            ImageOps.exif_transpose(im).save('/tmp/upright.png')
-            path, rot = '/tmp/upright.png', True
+    try:   # phone photos are often stored sideways; features.py turns them upright
+        rot = Image.open(path).getexif().get(0x0112, 1) not in (None, 1)
     except Exception:
-        pass
+        rot = False
     o, bn = F.features(path)
     if o is None:
         return json.dumps({'error': 'empty'})

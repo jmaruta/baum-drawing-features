@@ -19,6 +19,7 @@ from skimage.measure import label, regionprops
 from scipy import ndimage as ndi
 
 NORM = 512  # long side (px) of the tree after normalisation
+MAX_TREE = 1000  # cap on the long side (px) of the tree at the working resolution
 
 
 def open_upright(f):
@@ -27,15 +28,26 @@ def open_upright(f):
 
 
 def load_gray(f):
+    """grey image at full resolution (no reduction here; see features())"""
     im = open_upright(f).convert('RGBA')
     a = np.asarray(im).astype(np.float32)
     rgb, al = a[..., :3], a[..., 3:] / 255.0
-    g = (rgb * al + 255 * (1 - al)).mean(-1)          # composite on white
+    return (rgb * al + 255 * (1 - al)).mean(-1)          # composite on white
+
+
+def _scaled(g, s):
+    if s >= 1:
+        return g
     h, w = g.shape
-    s = 1000 / max(h, w)
-    if s < 1:
-        g = cv2.resize(g, (int(w * s), int(h * s)), interpolation=cv2.INTER_AREA)
-    return g
+    return cv2.resize(g, (max(1, int(w * s)), max(1, int(h * s))), interpolation=cv2.INTER_AREA)
+
+
+def _prep(g):
+    n = normalise_bg(g)
+    b, thr = binarise(n)
+    b = remove_border_lines(b)
+    b = clean(b)
+    return b, n, thr
 
 
 def normalise_bg(g):
@@ -231,17 +243,25 @@ def crossings(row):
 
 
 def features(f):
-    g = load_gray(f)
-    n = normalise_bg(g)
-    b, thr = binarise(n)
-    b = remove_border_lines(b)
-    b = clean(b)
+    g0 = load_gray(f)
+    # pass 1: whole image reduced to <= MAX_TREE px (long side) to locate the tree
+    s1 = min(1.0, MAX_TREE / max(g0.shape))
+    b, n, thr = _prep(_scaled(g0, s1))
+    ys, xs = np.where(b)
+    if len(ys):
+        # pass 2: the cap applies to the tree, not to the page. If the tree is smaller than the image
+        # (e.g. a whole-page scan), redo the pre-processing at the resolution at which the long side
+        # of the tree is <= MAX_TREE px (the original resolution if the tree is already smaller).
+        tree_full = max(ys.max() - ys.min() + 1, xs.max() - xs.min() + 1) / s1
+        s2 = min(1.0, MAX_TREE / tree_full)
+        if s2 > s1 * 1.05:
+            b, n, thr = _prep(_scaled(g0, s2))
     b, n = crop(b, n)
     H, W = b.shape
     out = {'ink_level': float(thr), 'res_long': int(max(open_upright(f).size)), 'res_tree': int(max(H, W))}
     if b.sum() < 30:
         return None, None
-    # ---------- line-quality on (≤1000px) working resolution ----------
+    # ---------- line-quality at the working resolution (tree <= MAX_TREE px) ----------
     dt = ndi.distance_transform_edt(b)
     sk0 = skeletonize(b)
     sw = 2 * dt[sk0]                       # local stroke width (px)

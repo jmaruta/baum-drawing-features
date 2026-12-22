@@ -10,7 +10,7 @@ Companion code for:
 
 ## What it does
 
-`features.py` takes a scanned drawing (PNG/JPG/TIFF; the orientation recorded by a phone camera is applied), flattens the scanner background, binarises the drawing with a contrast-adaptive hysteresis threshold, removes paper edges and printed text (a thin ground line drawn near the lower edge is kept), crops the tree and rescales it, and computes 27 features that do not depend on the absolute size of the tree:
+`features.py` takes a scanned drawing (PNG/JPG/TIFF; the orientation recorded by a phone camera is applied), flattens the scanner background, binarises the drawing with a contrast-adaptive hysteresis threshold, removes paper edges and printed text (a thin ground line drawn near the lower edge is kept), crops the tree and rescales it (large scans are first reduced so that the tree, not the whole page, is at most 1000 px on its long side), and computes 27 features that do not depend on the absolute size of the tree:
 
 | Domain | Features |
 |---|---|
@@ -25,7 +25,7 @@ Processing takes about 0.1 s per drawing on one CPU core. Exact definitions are 
 
 ### Option A — try it in the browser (no installation, nothing uploaded)
 
-Open **https://jmaruta.github.io/baum-drawing-features/web/**, drop scanned drawings onto the page, and read the features next to the binarised drawing; the table can be downloaded as CSV. The page (`web/index.html`, Japanese / English) runs the unmodified `features.py` inside your browser with [Pyodide](https://pyodide.org), so the images never leave your computer. It is meant for trying the method out; the library versions differ from a local installation, so use Option B or C for research.
+Open **https://jmaruta.github.io/baum-drawing-features/web/**, drop scanned drawings onto the page, and read the features next to the binarised drawing; the table can be downloaded as CSV. The page (`web/index.html`, Japanese / English) runs the unmodified `features.py` inside your browser with [Pyodide](https://pyodide.org), so the images never leave your computer. It is meant for trying the method out; the library versions differ from a local installation, and to save memory the page reduces the whole image (not the tree) to 1000 px on its long side, so for whole-page scans its values can differ from those of `features.py` run locally; use Option B or C for research.
 
 ### Option B — Google Colab
 

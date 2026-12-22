@@ -65,7 +65,7 @@ features.py                   feature extraction (the only file needed to use th
 requirements.txt              Python dependencies
 notebooks/baum_features_colab.ipynb   browser-based runner
 web/index.html                browser demo (Pyodide; served by GitHub Pages from the repository root)
-examples/                     three synthetic drawings for testing (no participant data) and the script that made them
+examples/                     three synthetic drawings for testing (no participant data), the script that made them, and make_pipeline_figure.py (Fig. 1 of the paper)
 analysis/
   kappa_cv.py                 agreement with human coding: nested cross-validated cut-offs, κ, sensitivity, specificity
   perturb.py, perturb_agree.py  measurement robustness: perturbed copies -> ICC(2,1)
